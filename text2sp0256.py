@@ -4,9 +4,9 @@
 Based on rules extracted from https://github.com/GmEsoft/CTS256A-AL2
 """
 
-import re
 import sys
-from functools import cache
+
+import regex
 
 ALLOPHONES = {
     "PA1": 0,
@@ -88,8 +88,6 @@ META_RULE_TABLE = {
     ">": r"(O|U)",  # back vowel: O U
     "<": r"[^A-Z]",  # anything other than a letter
     "?": r"[AEIOU]{2,}",  # two or more vowels
-    # $ is not a pattern symbol and is ignored by the ROM
-    # Should probably be a D: [I]D% = [AY] instead of [I]$% = [AY]
 }
 
 RULE_TABLE = {
@@ -298,7 +296,7 @@ RULE_TABLE = {
         ("", "I", "^+:#", ["IH"]),
         ("", "IZ", "%", ["AY", "ZZ"]),
         ("", "IS", "%", ["AY", "ZZ"]),
-        ("[I]$% = [AY]\t\t; Maybe ", "I", "D%", ["AY"]),
+        ("", "I", "D%", ["AY"]),  # the ROM listing's [I]$% read as NRL's [I]D%
         ("+^", "I", "^+", ["IH"]),
         ("", "I", "T%", ["AY"]),
         ("#*", "I", "^+", ["IH"]),
@@ -574,7 +572,6 @@ RULE_TABLE = {
 }
 
 
-@cache
 def expand_meta_rule(rule):
     """Return the regular expression for a context written in meta rule symbols."""
     return "".join([META_RULE_TABLE.get(i, i) for i in rule])
@@ -584,43 +581,33 @@ class Text2sp0256:
     """Letter-to-allophone translator over ``RULE_TABLE``."""
 
     def __init__(self):
-        self.rules = {}
-        for section, rules in RULE_TABLE.items():
-            self.rules[section] = []
-            for a_rules, b_rules, c_rules, allophones in rules:
-                if a_rules:
-                    a_rules = re.compile(expand_meta_rule(a_rules) + r"$")
-                else:
-                    a_rules = None
-                if c_rules:
-                    c_rules = re.compile(r"^" + expand_meta_rule(c_rules))
-                else:
-                    c_rules = None
-                self.rules[section].append((a_rules, b_rules, c_rules, allophones))
+        self.rules = {
+            section: [
+                (
+                    regex.compile(
+                        f"(?<={expand_meta_rule(left)}){regex.escape(text)}"
+                        f"(?={expand_meta_rule(right)})"
+                    ),
+                    allophones,
+                )
+                for left, text, right, allophones in rules
+            ]
+            for section, rules in RULE_TABLE.items()
+        }
 
     def translate(self, input_str):
         """Return the allophone names for ``input_str``, ending with a pause."""
-        pos = 0
+        text = f" {input_str} "
+        pos = 1
         output = []
-
-        while pos < len(input_str):
-            rules = self.rules[input_str[pos]]
-            pos_allophones = None
-            for a_rules, b_rules, c_rules, allophones in rules:
-                if not input_str[pos:].startswith(b_rules):
-                    continue
-                if a_rules:
-                    if not a_rules.match(input_str[:pos]):
-                        continue
-                if c_rules:
-                    if not c_rules.match(input_str[pos + len(b_rules) :]):
-                        continue
-                pos_allophones = allophones
-                pos += len(b_rules)
-                break
-            if pos_allophones is None:
-                raise ValueError
-            output.extend(pos_allophones)
+        while pos < len(text) - 1:
+            for pattern, allophones in self.rules[text[pos]]:
+                if match := pattern.match(text, pos):
+                    break
+            else:
+                raise ValueError(f"no rule matches {text[pos:-1]!r}")
+            output.extend(allophones)
+            pos = match.end()
         output.append("PA3")
         return output
 
