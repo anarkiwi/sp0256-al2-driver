@@ -1,9 +1,9 @@
 """The letter-to-allophone rules of text2sp0256."""
 
 import io
-import re
 
 import pytest
+import regex
 
 import text2sp0256
 from text2sp0256 import ALLOPHONES, META_RULE_TABLE, RULE_TABLE, Text2sp0256
@@ -44,23 +44,27 @@ def test_sections_end_with_an_unconditional_rule(section):
 @pytest.mark.parametrize(
     "symbol, matches, rejects",
     [
-        ("#", ["A", "EIO"], ["", "B"]),
-        (".", ["B", "GL"], ["", "S"]),
-        ("%", ["E", "ER", "ING", "ELY"], ["", "A", "IN"]),
+        ("#", ["A", "EIO", "Y", "AY"], ["", "B"]),
+        (".", ["B", "Z"], ["", "S", "X", "GL"]),
+        (
+            "%",
+            ["E", "ER", "ERS", "ES", "ED", "ELY", "ING", "MENT", "OR"],
+            ["", "A", "IN", "EL", "MEN", "O", "ESS"],
+        ),
         ("&", ["S", "CH", "SH"], ["", "T", "H"]),
         ("@", ["T", "TH", "CH"], ["", "B", "H"]),
-        ("^", ["B", "Z"], ["", "A", "BB"]),
+        ("^", ["B", "Z"], ["", "A", "Y", "BB"]),
         ("+", ["E", "I", "Y"], ["", "A"]),
-        (":", ["", "B", "STR"], ["A", "BA"]),
-        ("*", ["B", "STR"], ["", "A"]),
+        (":", ["", "B", "STR"], ["A", "Y", "BA"]),
+        ("*", ["B", "STR"], ["", "A", "Y"]),
         (">", ["O", "U"], ["", "A"]),
         ("<", [" ", "'", "1"], ["", "A"]),
-        ("?", ["EA", "IOU"], ["", "A", "B"]),
+        ("?", ["EA", "IOU", "EY"], ["", "A", "B"]),
     ],
 )
 def test_meta_symbols(symbol, matches, rejects):
     """Each context symbol accepts exactly its class of letters."""
-    pattern = re.compile(text2sp0256.expand_meta_rule(symbol))
+    pattern = regex.compile(text2sp0256.expand_meta_rule(symbol))
     assert symbol in META_RULE_TABLE
     assert [bool(pattern.fullmatch(text)) for text in matches + rejects] == [
         True
@@ -70,8 +74,46 @@ def test_meta_symbols(symbol, matches, rejects):
 def test_expand_meta_rule_keeps_literal_letters():
     """Letters in a context stand for themselves between the symbols."""
     assert text2sp0256.expand_meta_rule("MAY") == "MAY"
-    assert re.fullmatch(text2sp0256.expand_meta_rule("#:.E"), "ASTRBLE")
-    assert not re.fullmatch(text2sp0256.expand_meta_rule("#:.E"), "STRBLE")
+    left = regex.compile(f"(?<=^{text2sp0256.expand_meta_rule('#:.E')})$")
+    assert left.search("ASTRBLE")
+    assert not left.search("STRBLE")
+
+
+@pytest.mark.parametrize(
+    "left, text, right, subject, fits",
+    [
+        pytest.param("", "A", ":A", " ASTA ", True, id="[A]:A"),
+        pytest.param("", "A", ":T", " ASTA ", False, id="[A]:T"),
+        pytest.param("", "A", "*A", " ASTA ", True, id="[A]*A"),
+        pytest.param("", "A", "*T", " ASTA ", False, id="[A]*T"),
+        pytest.param("", "B", "#<", " BAE ", True, id="[B]#<"),
+        pytest.param("", "B", "#E", " BAE ", False, id="[B]#E"),
+        pytest.param("", "B", "?<", " BAIE ", True, id="[B]?<"),
+        pytest.param("", "B", "?E", " BAIE ", False, id="[B]?E"),
+        pytest.param("<:", "A", "", " STA ", True, id="<:[A]"),
+        pytest.param("S:", "A", "", " STA ", False, id="S:[A]"),
+        pytest.param("<*", "A", "", " STA ", True, id="<*[A]"),
+        pytest.param("S*", "A", "", " STA ", False, id="S*[A]"),
+        pytest.param("<#", "B", "", " EAB ", True, id="<#[B]"),
+        pytest.param("E#", "B", "", " EAB ", False, id="E#[B]"),
+        pytest.param("<?", "B", "", " EAIB ", True, id="<?[B]"),
+        pytest.param("E?", "B", "", " EAIB ", False, id="E?[B]"),
+    ],
+)
+def test_runs_keep_every_letter_they_take(left, text, right, subject, fits):
+    """A run takes its whole class and leaves none for the symbol after it."""
+    pattern = text2sp0256.compile_rule(left, text, right)
+    assert bool(pattern.match(subject, subject.index(text))) is fits
+
+
+def test_one_way_symbols_stay_on_their_side():
+    """The suffix is read rightwards only, and the digraph classes leftwards only."""
+    assert [rule for rule in RULES if "%" in rule[1] or set("&@") & set(rule[3])] == []
+
+
+def test_suffix_ends_the_right_context():
+    """Nothing follows a suffix in a context but the end of the word."""
+    assert [rule for rule in RULES if "%" in rule[3][:-1]] == []
 
 
 @pytest.mark.parametrize(
@@ -159,6 +201,58 @@ def test_left_context_is_read_at_the_cursor(translator):
 )
 def test_translate_reads_contexts_around_the_cursor(translator, text, allophones):
     """Contexts are read outwards from the match, with the text's ends as non-letters."""
+    assert translator.translate(text) == allophones + ["PA3"]
+
+
+@pytest.mark.parametrize(
+    "text, allophones",
+    [
+        pytest.param(
+            "RIDERS",
+            ["RR1", "AY", "PA2", "DD2", "ER1", "ZZ"],
+            id="[I]^% before ERS",
+        ),
+        pytest.param(
+            "MAJOR", ["MM", "EY", "PA2", "JH", "ER1"], id="[A]^% before OR, #:[OR]<"
+        ),
+        pytest.param(
+            "PIGMENT",
+            ["PA3", "PP", "AY", "PA2", "GG2", "MM", "EH", "NN1", "PA3", "TT2"],
+            id="[I]^% before MENT",
+        ),
+        pytest.param(
+            "HOTEL",
+            ["HH2", "AA", "PA3", "TT2", "EL"],
+            id="[O] not [O]^% before E inside the word",
+        ),
+        pytest.param(
+            "ITEM",
+            ["IH", "PA3", "TT2", "EH", "MM"],
+            id="[I] not [I]^% before E inside the word",
+        ),
+        pytest.param("LIZ'S", ["LL", "IH", "ZZ", "ZZ"], id=".['S] after Z"),
+        pytest.param(
+            "MAX'S", ["MM", "AE", "PA3", "KK2", "SS", "SS"], id="['S] not .['S] after X"
+        ),
+        pytest.param(
+            "FIXED",
+            ["FF", "AY", "PA3", "KK2", "SS", "PA3", "TT2"],
+            id="#*E[D]< not .E[D]< after X",
+        ),
+        pytest.param("DAYS", ["PA2", "DD2", "EY", "ZZ"], id="<:#[S]< after Y"),
+        pytest.param("BY", ["PA2", "BB2", "AY"], id="[B] not <[B]^ before Y"),
+        pytest.param(
+            "TYPE", ["PA3", "TT2", "AY", "PA3", "PP"], id="<:[Y]^#, #:[E]< after Y"
+        ),
+        pytest.param(
+            "MONKEYS",
+            ["MM", "AX", "NG", "PA3", "KK1", "IY", "ZZ"],
+            id="#*?[S]< after EY",
+        ),
+    ],
+)
+def test_translate_reads_contexts_as_the_rom_does(translator, text, allophones):
+    """Y is a vowel, Z is voiced and X is not, and a suffix ends its word."""
     assert translator.translate(text) == allophones + ["PA3"]
 
 

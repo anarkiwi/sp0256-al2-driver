@@ -75,19 +75,25 @@ ALLOPHONES = {
     "BB2": 63,
 }
 
+VOWEL = "[AEIOUY]"
+CONSONANT = "[BCDFGHJKLMNPQRSTVWXZ]"
+
+# Context symbols as the CTS256A-AL2 ROM matches them: runs take every letter
+# of their class and never give one back, "%" is only read rightwards, and the
+# digraphs of "&" and "@" only leftwards.
 META_RULE_TABLE = {
-    "#": r"[AEIOU]+",  # one or more vowels
-    ".": r"[BDGJLMNRVWX]+",  # voiced consonant: B D G J L M N R V W X
-    "%": r"(ER|E|ES|ED|ING|ELY)",  # suffix: ER E ES ED ING ELY (FUL?)
-    "&": r"(S|C|G|Z|X|J|CH|SH)",  # sibilant: S C G Z X J CH SH
-    "@": r"(T|S|R|D|L|Z|N|J|TH|CH|SH)",  # T S R D L Z N J TH CH SH preceding long U
-    "^": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)",  # one consonant
-    "+": r"(E|I|Y)",  # front vowel: E I Y
-    ":": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)*",  # zero or more consonants
-    "*": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)+",  # one or more consonants
-    ">": r"(O|U)",  # back vowel: O U
-    "<": r"[^A-Z]",  # anything other than a letter
-    "?": r"[AEIOU]{2,}",  # two or more vowels
+    "#": f"{VOWEL}++",  # one or more vowels
+    ".": "[BDGJLMNRVWZ]",  # one voiced consonant
+    "%": "(?>ERS?+|ES|ED|ELY|E|ING|MENT|OR)(?![A-Z])",  # suffix ending the word
+    "&": "(?:[CGJSXZ]|[CS]H)",  # sibilant
+    "@": "(?:[DJLNRSTZ]|[CST]H)",  # consonant preceding long U
+    "^": CONSONANT,  # one consonant
+    "+": "[EIY]",  # front vowel
+    ":": f"{CONSONANT}*+",  # zero or more consonants
+    "*": f"{CONSONANT}++",  # one or more consonants
+    ">": "[OU]",  # back vowel
+    "<": "[^A-Z]",  # anything other than a letter
+    "?": f"{VOWEL}{{2,}}+",  # two or more vowels
 }
 
 RULE_TABLE = {
@@ -577,19 +583,21 @@ def expand_meta_rule(rule):
     return "".join([META_RULE_TABLE.get(i, i) for i in rule])
 
 
+def compile_rule(left, text, right):
+    """Return the pattern for ``text`` at the cursor between its two contexts."""
+    return regex.compile(
+        f"(?<={expand_meta_rule(left)}){regex.escape(text)}"
+        f"(?={expand_meta_rule(right)})"
+    )
+
+
 class Text2sp0256:
     """Letter-to-allophone translator over ``RULE_TABLE``."""
 
     def __init__(self):
         self.rules = {
             section: [
-                (
-                    regex.compile(
-                        f"(?<={expand_meta_rule(left)}){regex.escape(text)}"
-                        f"(?={expand_meta_rule(right)})"
-                    ),
-                    allophones,
-                )
+                (compile_rule(left, text, right), allophones)
                 for left, text, right, allophones in rules
             ]
             for section, rules in RULE_TABLE.items()
