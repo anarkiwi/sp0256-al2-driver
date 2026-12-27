@@ -82,16 +82,16 @@ def test_expand_meta_rule_keeps_literal_letters():
         (" ", ["PA2"]),
         ("42", ["FF", "OR", "PA3", "TT2", "UW2"]),
         ("CK", ["PA3", "KK2"]),
-        ("CKA", ["PA3", "KK1", "AE"]),
+        ("CKA", ["PA3", "KK1", "AX"]),
         ("TT", ["PA3", "TT2"]),
         ("MB", ["MM"]),
         ("SH", ["SH"]),
         ("PH", ["FF"]),
         ("NG", ["NG"]),
-        ("NGA", ["NG", "PA2", "GG1", "AE"]),
+        ("NGA", ["NG", "PA2", "GG1", "AX"]),
         ("TCH", ["PA3", "CH"]),
-        ("CE", ["SS", "SS", "EH"]),
-        ("CO", ["PA3", "KK3", "AA"]),
+        ("CE", ["SS", "SS", "IY"]),
+        ("CO", ["PA3", "KK3", "OW"]),
         ("QU", ["PA3", "KK3", "WH"]),
         ("FOUR", ["FF", "OR"]),
         ("MAYBE", ["MM", "EY", "BB2", "IY"]),
@@ -107,13 +107,86 @@ def test_translate_prefers_the_longest_listed_match(translator):
     assert translator.translate("THROUGH ") == ["TH", "RR2", "UW2", "PA2", "PA3"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="left contexts are matched from the start of the text, not its end",
-)
 def test_left_context_is_read_at_the_cursor(translator):
     """A lone A after a space is the letter's name wherever it is in the text."""
     assert translator.translate("- A ") == ["PA1", "PA2", "EY", "PA2", "PA3"]
+
+
+@pytest.mark.parametrize(
+    "text, allophones",
+    [
+        pytest.param(
+            "IN THE END",
+            ["IH", "NN1", "PA2", "DH1", "IY", "PA2", "EH", "NN1", "PA2", "DD1"],
+            id="<[THE]<# mid-sentence, [D]< at end of text",
+        ),
+        pytest.param(
+            "THIS IS",
+            ["DH1", "IH", "SS", "SS", "PA2", "IH", "ZZ"],
+            id="<[THIS]< at start of text, <:#[S]< on the last word",
+        ),
+        pytest.param(
+            "HAPPY",
+            ["HH1", "AE", "PA3", "PP", "IY"],
+            id="[P]P, #*[Y]< at end of text",
+        ),
+        pytest.param("MY", ["MM", "AY"], id="<:[Y]< at end of text"),
+        pytest.param("A", ["EY"], id="<[A]< alone in the text"),
+        pytest.param("OF", ["AX", "VV"], id="[OF]< at end of text"),
+        pytest.param("OF.", ["AX", "VV", "PA5", "PA5"], id="[OF]< before punctuation"),
+        pytest.param(
+            "WIDE",
+            ["WW", "AY", "PA2", "DD2"],
+            id="[I]^%, #:[E]< at end of text",
+        ),
+        pytest.param(
+            "WIDE.",
+            ["WW", "AY", "PA2", "DD2", "PA5", "PA5"],
+            id="[I]^%, #:[E]< before punctuation",
+        ),
+        pytest.param(
+            "DOGS", ["PA2", "DD2", "AA", "PA2", "GG2", "ZZ"], id=".[S]< at end of text"
+        ),
+        pytest.param(
+            "CATS", ["PA3", "KK1", "AE", "PA3", "TT1", "SS"], id="[T]S, [S]< at end"
+        ),
+        pytest.param("ONE", ["WW", "AX", "NN1"], id="<[ONE] at start of text"),
+        pytest.param(
+            "BOOK", ["PA2", "BB2", "UH", "PA3", "KK2"], id="[OOK]< at end of text"
+        ),
+        pytest.param("WAS", ["WW", "AX", "ZZ"], id="<[WAS]< as the whole text"),
+    ],
+)
+def test_translate_reads_contexts_around_the_cursor(translator, text, allophones):
+    """Contexts are read outwards from the match, with the text's ends as non-letters."""
+    assert translator.translate(text) == allophones + ["PA3"]
+
+
+def test_contexts_use_only_the_context_alphabet():
+    """A context holds letters, apostrophes and meta symbols, and nothing else."""
+    alphabet = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ'") | set(META_RULE_TABLE)
+    assert [rule for rule in RULES if not set(rule[1] + rule[3]) <= alphabet] == []
+
+
+def test_i_before_d_and_a_suffix_is_long(translator):
+    """NRL's [I]D% = /AY/ matches at the I of a word like HIDE."""
+    index = RULE_TABLE["I"].index(("", "I", "D%", ["AY"]))
+    pattern, allophones = translator.rules["I"][index]
+    assert allophones == ["AY"]
+    assert [
+        bool(pattern.match(text, 2)) for text in (" HIDE ", " HIDING ", " HID ")
+    ] == [
+        True,
+        True,
+        False,
+    ]
+
+
+def test_translate_reports_text_no_rule_matches(translator, monkeypatch):
+    """A section without a rule for the text at the cursor is an error."""
+    monkeypatch.setitem(translator.rules, "Q", [])
+    with pytest.raises(ValueError, match="QU"):
+        translator.translate("A QU")
 
 
 def test_translate_rejects_characters_without_rules(translator):
