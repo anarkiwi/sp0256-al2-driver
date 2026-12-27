@@ -276,17 +276,42 @@ def test_i_before_d_and_a_suffix_is_long(translator):
     ]
 
 
-def test_translate_reports_text_no_rule_matches(translator, monkeypatch):
-    """A section without a rule for the text at the cursor is an error."""
-    monkeypatch.setitem(translator.rules, "Q", [])
-    with pytest.raises(ValueError, match="QU"):
-        translator.translate("A QU")
+@pytest.mark.parametrize(
+    "text, allophones",
+    [
+        ("@", ["PA3"]),
+        ("A @ B", ["EY", "PA2", "PA3", "PA2", "PA2", "BB2", "IY"]),
+        ("A@B", ["EY", "PA3", "PA2", "BB2", "IY"]),
+        ("***", ["PA3", "PA3", "PA3"]),
+        ("[\\]^_`{|}~", ["PA3"] * 10),
+        ("\u00e9", ["PA3"]),
+        ("\u00df", ["PA3"]),
+        ("\U0001f600", ["PA3"]),
+        ("A\nB", ["EY", "PA3", "PA2", "BB2", "IY"]),
+        ("\r", ["PA3"]),
+        ("\x00\x7f", ["PA3", "PA3"]),
+    ],
+)
+def test_unlisted_characters_are_pauses(translator, text, allophones):
+    """The ROM's last punctuation rule, [] = [PA3], takes any one character."""
+    assert translator.translate(text) == allophones + ["PA3"]
 
 
-def test_translate_rejects_characters_without_rules(translator):
-    """Lower case and unlisted punctuation have no section."""
-    with pytest.raises(KeyError):
-        translator.translate("a")
+def test_unlisted_characters_are_not_letters_to_contexts(translator):
+    """[A] between non-letters is the letter's name, as it is between spaces."""
+    assert translator.translate("@A@") == ["PA3", "EY", "PA3", "PA3"]
+
+
+@pytest.mark.parametrize("text", ["hello world", "Maybe 42", "don't", "QUeue"])
+def test_translate_reads_letters_in_either_case(translator, text):
+    """The ROM folds a-z to A-Z when it selects and compares rules."""
+    assert translator.translate(text) == translator.translate(text.upper())
+
+
+def test_end_of_text_is_the_unlisted_pause(translator):
+    """The closing pause is the carriage return ending the text, which has no rule."""
+    assert text2sp0256.END_OF_TEXT not in RULE_TABLE
+    assert translator.translate("") == text2sp0256.UNLISTED[1]
 
 
 def test_main_writes_allophone_addresses(monkeypatch):

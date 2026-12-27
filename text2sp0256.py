@@ -4,6 +4,7 @@
 Based on rules extracted from https://github.com/GmEsoft/CTS256A-AL2
 """
 
+import string
 import sys
 
 import regex
@@ -578,6 +579,13 @@ RULE_TABLE = {
 }
 
 
+# The ROM folds only a-z, reads the carriage return ending the text as one more
+# character, and closes its punctuation rules with one that takes any character.
+FOLD_CASE = str.maketrans(string.ascii_lowercase, string.ascii_uppercase)
+END_OF_TEXT = "\r"
+UNLISTED = (regex.compile("(?s)."), ["PA3"])
+
+
 def expand_meta_rule(rule):
     """Return the regular expression for a context written in meta rule symbols."""
     return "".join([META_RULE_TABLE.get(i, i) for i in rule])
@@ -604,19 +612,22 @@ class Text2sp0256:
         }
 
     def translate(self, input_str):
-        """Return the allophone names for ``input_str``, ending with a pause."""
-        text = f" {input_str} "
+        """Return the allophone names for ``input_str``, ending with a pause.
+
+        Letters are read in either case. A character without a rule of its own
+        is a pause, as is the end of the text.
+        """
+        text = f" {input_str.translate(FOLD_CASE)}{END_OF_TEXT}"
         pos = 1
         output = []
-        while pos < len(text) - 1:
-            for pattern, allophones in self.rules[text[pos]]:
-                if match := pattern.match(text, pos):
-                    break
-            else:
-                raise ValueError(f"no rule matches {text[pos:-1]!r}")
+        while pos < len(text):
+            match, allophones = next(
+                (match, allophones)
+                for pattern, allophones in (*self.rules.get(text[pos], ()), UNLISTED)
+                if (match := pattern.match(text, pos))
+            )
             output.extend(allophones)
             pos = match.end()
-        output.append("PA3")
         return output
 
 
