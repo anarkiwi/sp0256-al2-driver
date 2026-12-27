@@ -1,10 +1,12 @@
 #!/usr/bin/env python
+"""Translate English text on stdin to SP0256A-AL2 allophone bytes on stdout.
+
+Based on rules extracted from https://github.com/GmEsoft/CTS256A-AL2
+"""
 
 import re
 import sys
 from functools import cache
-
-# Based on rules extracted from https://github.com/GmEsoft/CTS256A-AL2
 
 ALLOPHONES = {
     "PA1": 0,
@@ -74,19 +76,19 @@ ALLOPHONES = {
 }
 
 META_RULE_TABLE = {
-    "#": r"[AEIOU]+",  # 09  one or more vowels
-    ".": r"[BDGJLMNRVWX]+",  # . 0A  voiced consonant: B D G J L M N R V W X
-    "%": r"(ER|E|ES|ED|ING|ELY)",  # % 0B  suffix: ER E ES ED ING ELY (FUL?)
-    "&": r"(S|C|G|Z|X|J|CH|SH)",  # & 0C  sibilant: S C G Z X J CH SH
-    "@": r"(T|S|R|D|L|Z|N|J|TH|CH|SH)",  # @ 0D  T S R D L Z N J TH CH SH preceding long U
-    "^": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)",  # ^ 0E  one consonant
-    "+": r"(E|I|Y)",  # + 0F  front vowel: E I Y
-    ":": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)*",  # : 10  zero or more consonants
-    "*": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)+",  # * 11  one or more consonants
-    ">": r"(O|U)",  # > 12  back vowel: O U
-    "<": r"[^A-Z]",  # < 13  anything other than a letter
-    "?": r"[AEIOU]{2,}",  # ? 14  two or more vowels
-    # $ 1F  Not a pattern symbol, ignored by the ROM
+    "#": r"[AEIOU]+",  # one or more vowels
+    ".": r"[BDGJLMNRVWX]+",  # voiced consonant: B D G J L M N R V W X
+    "%": r"(ER|E|ES|ED|ING|ELY)",  # suffix: ER E ES ED ING ELY (FUL?)
+    "&": r"(S|C|G|Z|X|J|CH|SH)",  # sibilant: S C G Z X J CH SH
+    "@": r"(T|S|R|D|L|Z|N|J|TH|CH|SH)",  # T S R D L Z N J TH CH SH preceding long U
+    "^": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)",  # one consonant
+    "+": r"(E|I|Y)",  # front vowel: E I Y
+    ":": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)*",  # zero or more consonants
+    "*": r"(B|C|D|F|G|H|J|K|L|M|N|P|Q|R|S|T|V|W|X|Y|Z)+",  # one or more consonants
+    ">": r"(O|U)",  # back vowel: O U
+    "<": r"[^A-Z]",  # anything other than a letter
+    "?": r"[AEIOU]{2,}",  # two or more vowels
+    # $ is not a pattern symbol and is ignored by the ROM
     # Should probably be a D: [I]D% = [AY] instead of [I]$% = [AY]
 }
 
@@ -574,14 +576,17 @@ RULE_TABLE = {
 
 @cache
 def expand_meta_rule(rule):
+    """Return the regular expression for a context written in meta rule symbols."""
     return "".join([META_RULE_TABLE.get(i, i) for i in rule])
 
 
 class Text2sp0256:
+    """Letter-to-allophone translator over ``RULE_TABLE``."""
+
     def __init__(self):
-        self.RULES = {}
+        self.rules = {}
         for section, rules in RULE_TABLE.items():
-            self.RULES[section] = []
+            self.rules[section] = []
             for a_rules, b_rules, c_rules, allophones in rules:
                 if a_rules:
                     a_rules = re.compile(expand_meta_rule(a_rules) + r"$")
@@ -591,14 +596,15 @@ class Text2sp0256:
                     c_rules = re.compile(r"^" + expand_meta_rule(c_rules))
                 else:
                     c_rules = None
-                self.RULES[section].append((a_rules, b_rules, c_rules, allophones))
+                self.rules[section].append((a_rules, b_rules, c_rules, allophones))
 
     def translate(self, input_str):
+        """Return the allophone names for ``input_str``, ending with a pause."""
         pos = 0
         output = []
 
         while pos < len(input_str):
-            rules = self.RULES[input_str[pos]]
+            rules = self.rules[input_str[pos]]
             pos_allophones = None
             for a_rules, b_rules, c_rules, allophones in rules:
                 if not input_str[pos:].startswith(b_rules):
@@ -619,8 +625,14 @@ class Text2sp0256:
         return output
 
 
-translator = Text2sp0256()
-input_str = " ".join([line.upper().strip() for line in sys.stdin])
-translated = bytes([ALLOPHONES[b] for b in translator.translate(input_str)])
-sys.stdout.buffer.write(translated)
-sys.stdout.flush()
+def main():
+    """Translate stdin and write the allophone bytes to stdout."""
+    translator = Text2sp0256()
+    input_str = " ".join([line.upper().strip() for line in sys.stdin])
+    translated = bytes([ALLOPHONES[b] for b in translator.translate(input_str)])
+    sys.stdout.buffer.write(translated)
+    sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

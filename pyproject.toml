@@ -1,0 +1,27 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["speaksp0256", "text2sp0256"]
+
+[tool.coverage.report]
+exclude_also = ['if __name__ == "__main__":']
+
+[tool.black]
+target-version = ["py312"]
+
+[tool.pylint.main]
+init-hook = "import sys; sys.path.insert(0, '.')"
+
+[tool.pylint.format]
+max-line-length = 100
+
+[tool.pylint."messages control"]
+disable = ["too-few-public-methods"]
+
+[tool.pysayme]
+roots = ["."]
+requirements = "requirements.txt"
+strict-roots = true
+strict-reasons = true
